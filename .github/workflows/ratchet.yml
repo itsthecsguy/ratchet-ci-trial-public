@@ -1,0 +1,55 @@
+name: Ratchet
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  ratchet:
+    name: Lint, test & check rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Trial only: the branch under test instead of a release.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: bin
+        with:
+          path: ~/ratchet-bin
+          key: ratchet-a9119cef778200e56287d62bba28f6c5c0309ce3
+      - name: Build ratchet from the branch
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: cargo install --locked --root ~/ratchet-bin --git https://github.com/itsthecsguy/ratchet --rev a9119cef778200e56287d62bba28f6c5c0309ce3 ratchet-cli
+      - run: echo "$HOME/ratchet-bin/bin" >> "$GITHUB_PATH"
+
+      - name: Lint guidance files
+        run: ratchet lint --format github
+
+      - name: Verify rule examples
+        run: ratchet test
+
+      # The checkout has two levels of commits. This adds the tip of the base
+      # branch, and the whole history where the check needs more than that.
+      - name: Fetch the base of the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: "3"
+          GIT_CONFIG_KEY_0: credential.${{ github.server_url }}.helper
+          GIT_CONFIG_VALUE_0: ""
+          GIT_CONFIG_KEY_1: credential.${{ github.server_url }}.helper
+          GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+          GIT_CONFIG_KEY_2: http.${{ github.server_url }}/.proactiveAuth
+          GIT_CONFIG_VALUE_2: basic
+        run: ratchet ci fetch
+
+      - name: Check PR diff and no-weaken policy
+        if: github.event_name == 'pull_request'
+        run: ratchet check --ci
